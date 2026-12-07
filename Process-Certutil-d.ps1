@@ -99,7 +99,7 @@ possibility of such damages.
     function DateToUniversalString{
         param ([datetime]$InputDate)
         [datetime] $inDateUTC = $InputDate.ToUniversalTime()
-        [string]$UT = [string]::Format("{0:yyyy-MM-ddThh:mm:ss.fffZ}", $inDateUTC)
+        [string]$UT = [string]::Format("{0:yyyy-MM-ddTHH:mm:ss.fffZ}", $inDateUTC)
         $UT
     }
     function ConvertDateToUTC{
