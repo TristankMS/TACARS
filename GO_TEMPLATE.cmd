@@ -3,9 +3,8 @@ SETLOCAL
 
 :: Customize this file and save as GO.CMD (or save multiple versions as you like...)
 
-:: Find your Log Analytics Workspace ID and key from the Azure portal https://portal.azure.com/ 
-SET WORKSPACEID=12345678-blah-blah-blah-123456780123
-SET WORKSPACEKEY=Base64encodingmeansthisisactuallyaSemiPlausibleOutcomebutthekeygoeshere==
+:: Run Setup-Upload.ps1 to create the upload settings file.
+SET "UPLOADCONFIG=Upload-LogAnalyticsData.settings.json"
 
 :: ProxyURL format: http://nameOrIp:port or blank for no proxy
 SET "PROXYURL="
@@ -14,10 +13,6 @@ SET "PROXYURL="
 :: Set the collection target type - defaults to AllRequests. 
 :: Other options: ActiveCertsBasic, IssuedCertsBasic
 SET COLLECTIONTARGET=AllRequests
-
-:: If you want to vary the table name, replace %COMPUTERNAME% with the new table name
-:: Note TABLENAME must obey Log Analytics conventions, and the eventual tablename will have _CL appended
-SET "TABLENAME="
 
 :: Path to the PowerShell 7 (or later) executable. If in system PATH, just PWSH.EXE should suffice
 SET "PWSHPATH=PS7\PWSH.EXE"
@@ -29,20 +24,19 @@ SET "ExtraBackup="
 
 :: Create backup folder if needed
 if NOT defined EXTRABACKUP goto PrepareAndRun
-IF NOT EXIST %EXTRABACKUP% (
+IF NOT EXIST "%EXTRABACKUP%" (
     echo Creating %EXTRABACKUP%
-    MD %EXTRABACKUP% 
+    MD "%EXTRABACKUP%"
 )
 :: Expand any required script parameters...
 :PrepareAndRun 
-if defined PROXYURL (SET PROXYBIT= -ProxyServerURL %PROXYURL%) ELSE (SET PROXYBIT=" ")
-if defined EXTRABACKUP (SET EXTRABIT= -ExportBackupPath %EXTRABACKUP%) ELSE (SET EXTRABIT=" ")
+if defined PROXYURL (SET PROXYBIT= -ProxyServerURL "%PROXYURL%") ELSE (SET "PROXYBIT=")
+if defined EXTRABACKUP (SET EXTRABIT= -ExportBackupPath "%EXTRABACKUP%") ELSE (SET "EXTRABIT=")
 if NOT defined COLLECTIONTARGET SET COLLECTIONTARGET=AllRequests
-if NOT defined TABLENAME SET TABLENAME=%COMPUTERNAME%
 if /I "%1"=="NOUPLOAD" SET NOUPLOADBIT= -NoUpload
 
 :: Run PowerShell 7 with the parameters above.
-%PWSHPATH% -command "& {.\ExportCertificateData.ps1 -CollectionTarget %COLLECTIONTARGET% -TableName %TABLENAME% -WorkspaceID %WORKSPACEID% -WorkspaceKey %WORKSPACEKEY% %PROXYBIT% %EXTRABIT% %NOUPLOADBIT%}
+"%PWSHPATH%" -File ".\ExportCertificateData.ps1" -CollectionTarget "%COLLECTIONTARGET%" -UploadConfigFile "%UPLOADCONFIG%" %PROXYBIT% %EXTRABIT% %NOUPLOADBIT% -NonInteractive
 
 :: And we're done!
 ENDLOCAL
