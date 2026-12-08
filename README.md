@@ -9,13 +9,13 @@ From there, you can do *!exciting!* things like:
 - Understand usage patterns, trends and issues for your Windows-based Public Key Infrastructure (PKI), including Root, Issuing CAs and Standalone CAs. Enterprise-integrated or not.
 - Use **Azure Monitor Workbooks** to provide comfortable reporting insights (in progress) (see [Wiki](https://github.com/TristankMS/TACARS/wiki) )
 
-TACARS automates the process of going from the CA database to CSV to Log Analytics. It also supports watermarks (starting from the last record sent) to minimize cost, but that doesn't guarantee accuracy.
+TACARS automates the process of going from the CA database to CSV to Log Analytics. It also supports watermarks (starting from the last record exported) to minimize cost, but that doesn't guarantee accuracy.
 
 Hey, did you notice the [Wiki](https://github.com/TristankMS/TACARS/wiki)?
 
 **2023-08-17** - Looks like **Microsoft Defender for Identity** (MDI) might be a better way of doing _some_ aspects of this, at least for Online CAs. See https://learn.microsoft.com/en-us/defender-for-identity/whats-new#new-sensor-type-for-active-directory-certificate-services-ad-cs . To use MDI with ADCS, you simply install the MDI sensor on your ADCS server(s).
 
-**2023-06-01** - **Note:** The [Data Collector API used by TACARS](https://learn.microsoft.com/en-us/azure/azure-monitor/logs/data-collector-api) is being deprecated (Update: in September 2026), so the Log Analytics upload script needs modification to use DCRs and DCEs to survive that approaching event. Will MDI get there first?               
+**2023-06-01** - The original [Data Collector API](https://learn.microsoft.com/en-us/azure/azure-monitor/logs/data-collector-api) is being deprecated. The current uploader uses the Logs Ingestion API instead.
 
 **2022-11-08** - Minor Workbook update
 
@@ -42,14 +42,160 @@ modify the ExtraBackup line, eg `SET ExtraBackup=\\BACKUPS\CAData`.
 ### PowerShell 7.x
 Can be installed system-wide or in its own little subfolder.
 
-### Azure Monitor - a Log Analytics Workspace ID and Key
-https://portal.azure.com to set one up.
-No additional library or agent is needed, we just use the LA REST API for uploads.
+### Azure Monitor - an existing Log Analytics workspace
+Setup uses [Azure CLI](https://learn.microsoft.com/en-us/cli/azure/install-azure-cli)
+to configure the table, DCR and uploading identity. Uploading itself uses
+PowerShell REST calls, with no Azure modules, CLI or interactive login required.
+These scripts use Azure public cloud endpoints.
 
 **Note:** Uploading is optional, and can be skipped by using the NOUPLOAD switch with Go.CMD.
 CSV artifacts will be produced if uploading is disabled.
 
 ----------------------------------------------------------------------------------------------------
+
+## Logs Ingestion API table schema
+
+[`ADCS-Export.json`](ADCS-Export.json) declares the table and DCR schemas explicitly:
+31 existing export fields plus `TimeGenerated`.
+Subject column names replace CSV hyphens with underscores
+(for example, `Subject-CN` becomes `Subject_CN`). `RowID`, `RequestID`, and
+template versions use `long`; dates use `dateTime`; remaining fields use `string`.
+The uploader converts the CSV fields to these types before sending them.
+
+The input stream is `Custom-ADCS_Certificate_Export`; it passes all 32 typed
+fields directly to the chosen table. The uploader adds `TimeGenerated` as the
+upload start time in UTC.
+Grant the uploading identity the **Monitoring Metrics Publisher** role on the DCR.
+
+[`ADCS-Export.json`](ADCS-Export.json) is the combined ARM deployment template.
+Set `workspaceResourceId` to the existing workspace. It creates the table in that
+workspace and the DCR in the deployment resource group, using the workspace's
+region. Supply `dceResourceId` to use an existing DCE, or leave it blank for the
+DCR's public ingestion endpoint.
+
+# Configure Log Analytics uploads
+
+Run `Setup-Upload.ps1` from PowerShell 7 on Windows. It checks Azure CLI sign-in
+before asking for deployment settings. If sign-in is missing or expired, run
+`az login` and rerun setup.
+Creating the table and DCR requires write access to the workspace and deployment
+resource group. Assigning the role requires `Microsoft.Authorization/roleAssignments/write`
+on the DCR; creating an app or adding credentials requires the corresponding
+Microsoft Entra permissions.
+
+For interactive setup:
+
+```powershell
+.\Setup-Upload.ps1
+```
+
+Create a table, DCR, app registration and service principal unattended:
+
+```powershell
+.\Setup-Upload.ps1 -SubscriptionId '<subscription-id>' -ResourceGroupName 'TACARS' `
+    -WorkspaceResourceId '/subscriptions/<subscription-id>/resourceGroups/<workspace-group>/providers/Microsoft.OperationalInsights/workspaces/<workspace>' `
+    -DcrName 'dcr-adcs-certificate-export' -TableName 'ADCS_Certificate_Export_CL' `
+    -CreateApp -AppDisplayName 'TACARS uploader' -SecretExpiresOn (Get-Date).AddYears(1) -NonInteractive
+```
+
+The resource group and workspace must already exist. Add `-DceResourceId` to use
+an existing DCE in the same region. Without it, a new DCR uses its own public
+ingestion endpoint. Omitted resource names are prompted for, not silently chosen.
+New DCRs use the fixed input stream `Custom-ADCS_Certificate_Export`.
+
+Use an existing DCR and app with an existing secret:
+
+```powershell
+.\Setup-Upload.ps1 -DcrResourceId '/subscriptions/<subscription-id>/resourceGroups/TACARS/providers/Microsoft.Insights/dataCollectionRules/dcr-adcs-certificate-export' `
+    -StreamName 'Custom-ADCS_Certificate_Export' -ClientId '<application-client-id>' -ClientSecret '<existing-client-secret>' -NonInteractive
+```
+
+Setup checks the DCR stream and destination table against the TACARS schema,
+creates the app's service principal if needed, and grants that principal
+**Monitoring Metrics Publisher** on the DCR. Use `-NewClientSecret` instead of
+`-ClientSecret` to generate another secret without removing existing credentials.
+Supply `-SecretExpiresOn` when generating a secret, or enter its expiry when prompted.
+Role assignments can take several minutes to become effective.
+
+Required inputs are collected before creating resources. `-NonInteractive`
+fails on missing inputs instead of prompting. Rerunning setup reuses saved settings
+and credentials. Successful setup prints the test/upload commands and launcher
+instructions for the saved configuration.
+
+## Proxy servers
+
+Use `-Proxy 'http://proxy.example.com:8080'` on either setup or upload
+(`-ProxyServerURL` is also accepted). Setup passes it to Azure CLI through
+`HTTP_PROXY` and `HTTPS_PROXY`, restores their previous values after each call,
+and saves it for the uploader. Saved proxy settings are reused; otherwise Azure
+CLI uses its existing proxy environment.
+
+To sign in through a proxy before running setup:
+
+```powershell
+$env:HTTP_PROXY = 'http://proxy.example.com:8080'
+$env:HTTPS_PROXY = $env:HTTP_PROXY
+az login
+```
+
+TLS-inspecting proxies may also need a trusted CA bundle configured through
+`REQUESTS_CA_BUNDLE`; see [Azure CLI proxy troubleshooting](https://learn.microsoft.com/en-us/cli/azure/use-azure-cli-successfully-troubleshooting#work-behind-a-proxy).
+
+## Settings and credentials
+
+Setup writes `Upload-LogAnalyticsData.settings.json` beside the scripts.
+Use `-ConfigFile` to choose another path. The file contains the tenant/client IDs,
+DCR resource and immutable IDs, endpoint, stream name, and credential.
+Client secrets are **plain text**. Setup restricts file access to the setup
+account, Administrators and SYSTEM; the default settings file is Git-ignored.
+Keep custom settings files outside the repository.
+Grant a different scheduled-task account read access explicitly, for example:
+
+```powershell
+icacls .\Upload-LogAnalyticsData.settings.json /grant 'DOMAIN\UploadAccount:(R)'
+```
+
+For certificate authentication, supply `-CertificateThumbprint` instead of a
+secret. Setup registers the public certificate on the app. The certificate must
+be valid, with an RSA private key accessible to the uploading account in
+`CurrentUser\My` or `LocalMachine\My`. Choose with `-CertificateStoreLocation`
+or enter the store when prompted. The settings file then stores the thumbprint,
+not the key.
+
+## Send test records
+
+```powershell
+.\Upload-LogAnalyticsData.ps1 -SendTestRecords -NonInteractive
+```
+
+This sends three synthetic records to the configured table through the normal
+authentication and ingestion path. No CSV or CA collection is needed.
+Each run uses a unique `TACARS-TEST-<guid>` Host so these records can be identified
+and excluded from reports. Nothing is sent unless you request it explicitly.
+Do not combine `-SendTestRecords` with `-CSVFile`.
+
+After allowing a few minutes for ingestion, query your chosen table:
+
+```kusto
+ADCS_Certificate_Export_CL
+| where Host startswith 'TACARS-TEST-'
+| order by TimeGenerated desc
+```
+
+## Upload an existing CSV
+
+```powershell
+.\Upload-LogAnalyticsData.ps1 -CSVFile .\AllRequests.csv -NonInteractive
+.\Upload-LogAnalyticsData.ps1 -CSVFile .\AllRequests.csv -ConfigFile C:\TACARS\upload.settings.json -NonInteractive
+```
+
+Parameters override saved settings. Optional `ProxyServerURL` can be supplied as
+a parameter or added to the settings file; it applies to token and upload requests.
+Uploads use UTF-8 JSON batches within the 1 MB request limit, with bounded retries
+for transient HTTP failures. Invalid values and oversized fields stop the upload.
+
+The sample `Workbooks\ReportingWorkbook.json` still uses the legacy API's suffixed
+column names and needs updating for this schema.
 
 # Setup
 Suggestion: Read through the whole section before starting! (Or just go for it...)
@@ -66,13 +212,11 @@ In that folder, make a copy of `GO_TEMPLATE.CMD` - we'll use `GO.CMD` as our nam
 ## Edit GO.CMD parameters
 It's time to edit GO.CMD in your favourite text editor.
 
-You'll need to add your **Log Analytics Workspace ID** and **Key** in GO.CMD, and set your proxy URL if you need one.
+Set the upload settings path in GO.CMD, and set your proxy URL if you need one.
 
 Edit these lines, making sure not to add spaces near the equals signs (=) - CMD is compact, and means what it says!
 
-`SET WORKSPACEID=12345678-blah-blah-blah-123456780123`
-
-`SET WORKSPACEKEY=Base64encodingmeansthisisactuallyaSemiPlausibleOutcomebutthekeygoeshere==`
+`SET "UPLOADCONFIG=Upload-LogAnalyticsData.settings.json"`
 
 You can also edit the type of requests you want to collect, by editing the line
 
@@ -92,13 +236,8 @@ Here are the suggested alternatives:
 
 Each *CollectionTarget* listed above is a built-in option implemented in `LargeLogger.cmd` - inspect that file for other possible pre-existing options! Every collection option supported by LargeLogger is assumed to be supported, but hasn't been tested. You can make your own too - see the Wiki for ideas.
 
-And finally, you can edit the table name. I haven't sorted out what to do about versioning here yet, so you
-can manually version any collection into a specific (new) LA table, which will show up about 5-10 minutes
-after the first upload to a newly-named table.
-
-`SET TABLENAME=` defaults to the computer name if blank, use `SET TABLENAME=%COMPUTERNAME%20210101` or similar for versioning. 
-
-(Or call it Julio? Julio is a fine name for a table.)
+The destination table is selected by the DCR configured during setup.
+GO.CMD runs unattended; required upload settings must be saved beforehand.
 
 ----------------------------------------------------------------------------------------------------
 
@@ -153,14 +292,11 @@ You can use a relative (more flexible) or fully-qualified (more robust) path to 
 
 Oh yes, it'll happen.
 
-If the problem's during the upload, easy option is to Delete all the files beginning with the name 
-of your upload type (`del AllRequests*.*`), then run it again, use query filters to exclude one result 
-set, or just use a different table name.
-
-Harder: selectively edit the `*-Watermark-Last.txt` file for the query type to reset the maximum 
-request ID to your chosen value, and re-run from there...
-
-Hardest: just fix it all for me, there's a dear.
+If an upload fails, keep the CSV and rerun `Upload-LogAnalyticsData.ps1` directly
+after fixing the problem. Earlier batches may already have been accepted;
+retrying the whole file can produce duplicates. The uploader leaves the CSV and
+collection watermarks unchanged. Collection watermarks track exports, not uploads.
+Retry a failed upload before running GO.CMD again, which replaces that CSV.
 
 ----------------------------------------------------------------------------------------------------
 

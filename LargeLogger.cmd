@@ -151,7 +151,7 @@ goto ContinueLoop
 goto ContinueLoop
 
 :EverythingCurrent
-  certutil -view -restrict "RequestID>%_Count%,RequestID<=%_Range%,NotAfter>%_now%,disposition=20" Request.RequestID,Request.StatusCode,Request.Disposition,Request.DispositionMessage,Request.SubmittedWhen,Request.ResolvedWhen,Request.RevokedWhen,Request.RevokedEffectiveWhen,Request.RevokedReason,Request.CallerName,certificatetemplate,EnrollmentFlags,GeneralFlags,PrivateKeyFlags,SerialNumber,IssuerNameID,SubjectKeyIdentifier,NotBefore,NotAfter,commonname,ext:2.5.29.17,ext:2.5.29.37,ext:1.3.6.1.4.1.311.21.7,Request.RequesterName,Request.RequestAttributes,RawCertificate,Request.RawOldCertificate,ext:1.3.6.1.4.1.311.25.2 >> %1
+  certutil -view -restrict "RequestID>%_Count%,RequestID<=%_Range%,NotAfter>%_now%,disposition=20" -out Request.RequestID,Request.StatusCode,Request.Disposition,Request.DispositionMessage,Request.SubmittedWhen,Request.ResolvedWhen,Request.RevokedWhen,Request.RevokedEffectiveWhen,Request.RevokedReason,Request.CallerName,certificatetemplate,EnrollmentFlags,GeneralFlags,PrivateKeyFlags,SerialNumber,IssuerNameID,SubjectKeyIdentifier,NotBefore,NotAfter,commonname,ext:2.5.29.17,ext:2.5.29.37,ext:1.3.6.1.4.1.311.21.7,Request.RequesterName,Request.RequestAttributes,RawCertificate,Request.RawOldCertificate,ext:1.3.6.1.4.1.311.25.2 >> %1
 goto ContinueLoop
 
 
@@ -197,8 +197,6 @@ goto ContinueLoop
 
 :ContinueLoop
 
-if %_Range%==%_HighWaterMark% goto End
-
 IF %ERRORLEVEL% NEQ 0 (
   echo Export Failure %ERRORLEVEL%
 	echo %DATE% %TIME% - %_Count% to %_Range% of %_HighWaterMark% - ### Error Occurred - %ERRORLEVEL%
@@ -212,6 +210,8 @@ IF %ERRORLEVEL% NEQ 0 (
 		goto ExitNow
 	)
 )
+
+if %_Range%==%_HighWaterMark% goto End
 
 SET /A "_Count+=_PAGESIZE"
 SET /A "_Range+=_PAGESIZE"

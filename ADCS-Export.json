@@ -1,0 +1,290 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+  "contentVersion": "1.0.0.0",
+  "parameters": {
+    "workspaceResourceId": {
+      "type": "string",
+      "minLength": 1,
+      "metadata": {
+        "description": "Full existing workspace resource ID: /subscriptions/(guid)/resourceGroups/(rg)/providers/Microsoft.OperationalInsights/workspaces/(name), no trailing slash."
+      }
+    },
+    "tableName": {
+      "type": "string",
+      "defaultValue": "ADCS_Certificate_Export_CL",
+      "minLength": 4,
+      "maxLength": 63,
+      "metadata": {
+        "description": "Custom table name, including the required _CL suffix. Use letters, digits and underscores, starting with a letter."
+      }
+    },
+    "dcrName": {
+      "type": "string",
+      "defaultValue": "dcr-adcs-certificate-export",
+      "minLength": 1,
+      "maxLength": 64,
+      "metadata": {
+        "description": "Name of the new, dedicated Direct DCR in the entry deployment resource group. Do not target an unrelated existing DCR."
+      }
+    },
+    "dceResourceId": {
+      "type": "string",
+      "defaultValue": "",
+      "metadata": {
+        "description": "Optional full resource ID of an existing DCE in the workspace region, without a trailing slash. Leave blank to use a public ingestion endpoint on the new DCR; no separate DCE is created."
+      }
+    }
+  },
+  "variables": {
+    "workspaceIdParts": "[split(parameters('workspaceResourceId'), '/')]",
+    "tableDeploymentName": "[format('adcs-table-{0}', uniqueString(deployment().name, parameters('workspaceResourceId'), parameters('tableName')))]",
+    "dcrDeploymentName": "[format('adcs-dcr-{0}', uniqueString(deployment().name, parameters('dcrName')))]"
+  },
+  "resources": [
+    {
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2025-04-01",
+      "name": "[variables('tableDeploymentName')]",
+      "subscriptionId": "[variables('workspaceIdParts')[2]]",
+      "resourceGroup": "[variables('workspaceIdParts')[4]]",
+      "properties": {
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "mode": "Incremental",
+        "parameters": {
+          "workspaceName": {
+            "value": "[variables('workspaceIdParts')[8]]"
+          },
+          "tableName": {
+            "value": "[parameters('tableName')]"
+          }
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "contentVersion": "1.0.0.0",
+          "parameters": {
+            "workspaceName": {
+              "type": "string"
+            },
+            "tableName": {
+              "type": "string"
+            }
+          },
+          "resources": [
+            {
+              "type": "Microsoft.OperationalInsights/workspaces/tables",
+              "apiVersion": "2025-02-01",
+              "name": "[format('{0}/{1}', parameters('workspaceName'), parameters('tableName'))]",
+              "properties": {
+                "schema": {
+                  "name": "[parameters('tableName')]",
+                  "columns": [
+                    { "name": "TimeGenerated", "type": "dateTime" },
+                    { "name": "Host", "type": "string" },
+                    { "name": "RowID", "type": "long" },
+                    { "name": "RequestID", "type": "long" },
+                    { "name": "RequestSubmitted", "type": "dateTime" },
+                    { "name": "Requester", "type": "string" },
+                    { "name": "Disposition", "type": "string" },
+                    { "name": "DispositionMessage", "type": "string" },
+                    { "name": "Serial", "type": "string" },
+                    { "name": "Subject_CN", "type": "string" },
+                    { "name": "ValidFrom", "type": "dateTime" },
+                    { "name": "ValidTo", "type": "dateTime" },
+                    { "name": "EKU", "type": "string" },
+                    { "name": "CDP", "type": "string" },
+                    { "name": "AIA", "type": "string" },
+                    { "name": "AKI", "type": "string" },
+                    { "name": "SKI", "type": "string" },
+                    { "name": "Subject_C", "type": "string" },
+                    { "name": "Subject_O", "type": "string" },
+                    { "name": "Subject_OU", "type": "string" },
+                    { "name": "Subject_DN", "type": "string" },
+                    { "name": "Subject_Email", "type": "string" },
+                    { "name": "SAN", "type": "string" },
+                    { "name": "Template", "type": "string" },
+                    { "name": "TemplateMajor", "type": "long" },
+                    { "name": "TemplateMinor", "type": "long" },
+                    { "name": "BinaryCert", "type": "string" },
+                    { "name": "RequestStatusCode", "type": "string" },
+                    { "name": "RevocationDate", "type": "dateTime" },
+                    { "name": "EffectiveRevocationDate", "type": "dateTime" },
+                    { "name": "RequestAttributes", "type": "string" },
+                    { "name": "SIDExt", "type": "string" }
+                  ]
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2025-04-01",
+      "name": "[variables('dcrDeploymentName')]",
+      "dependsOn": [
+        "[resourceId(variables('workspaceIdParts')[2], variables('workspaceIdParts')[4], 'Microsoft.Resources/deployments', variables('tableDeploymentName'))]"
+      ],
+      "properties": {
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "mode": "Incremental",
+        "parameters": {
+          "workspaceResourceId": {
+            "value": "[parameters('workspaceResourceId')]"
+          },
+          "location": {
+            "value": "[reference(parameters('workspaceResourceId'), '2025-02-01', 'full').location]"
+          },
+          "tableName": {
+            "value": "[parameters('tableName')]"
+          },
+          "dcrName": {
+            "value": "[parameters('dcrName')]"
+          },
+          "dceResourceId": {
+            "value": "[parameters('dceResourceId')]"
+          }
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "contentVersion": "1.0.0.0",
+          "parameters": {
+            "workspaceResourceId": {
+              "type": "string"
+            },
+            "location": {
+              "type": "string"
+            },
+            "tableName": {
+              "type": "string"
+            },
+            "dcrName": {
+              "type": "string"
+            },
+            "dceResourceId": {
+              "type": "string"
+            }
+          },
+          "resources": [
+            {
+              "type": "Microsoft.Insights/dataCollectionRules",
+              "apiVersion": "2024-03-11",
+              "name": "[parameters('dcrName')]",
+              "location": "[parameters('location')]",
+              "kind": "Direct",
+              "properties": {
+                "dataCollectionEndpointId": "[if(empty(parameters('dceResourceId')), json('null'), parameters('dceResourceId'))]",
+                "streamDeclarations": {
+                  "Custom-ADCS_Certificate_Export": {
+                    "columns": [
+                      { "name": "TimeGenerated", "type": "datetime" },
+                      { "name": "Host", "type": "string" },
+                      { "name": "RowID", "type": "long" },
+                      { "name": "RequestID", "type": "long" },
+                      { "name": "RequestSubmitted", "type": "datetime" },
+                      { "name": "Requester", "type": "string" },
+                      { "name": "Disposition", "type": "string" },
+                      { "name": "DispositionMessage", "type": "string" },
+                      { "name": "Serial", "type": "string" },
+                      { "name": "Subject_CN", "type": "string" },
+                      { "name": "ValidFrom", "type": "datetime" },
+                      { "name": "ValidTo", "type": "datetime" },
+                      { "name": "EKU", "type": "string" },
+                      { "name": "CDP", "type": "string" },
+                      { "name": "AIA", "type": "string" },
+                      { "name": "AKI", "type": "string" },
+                      { "name": "SKI", "type": "string" },
+                      { "name": "Subject_C", "type": "string" },
+                      { "name": "Subject_O", "type": "string" },
+                      { "name": "Subject_OU", "type": "string" },
+                      { "name": "Subject_DN", "type": "string" },
+                      { "name": "Subject_Email", "type": "string" },
+                      { "name": "SAN", "type": "string" },
+                      { "name": "Template", "type": "string" },
+                      { "name": "TemplateMajor", "type": "long" },
+                      { "name": "TemplateMinor", "type": "long" },
+                      { "name": "BinaryCert", "type": "string" },
+                      { "name": "RequestStatusCode", "type": "string" },
+                      { "name": "RevocationDate", "type": "datetime" },
+                      { "name": "EffectiveRevocationDate", "type": "datetime" },
+                      { "name": "RequestAttributes", "type": "string" },
+                      { "name": "SIDExt", "type": "string" }
+                    ]
+                  }
+                },
+                "destinations": {
+                  "logAnalytics": [
+                    {
+                      "name": "ADCSWorkspace",
+                      "workspaceResourceId": "[parameters('workspaceResourceId')]"
+                    }
+                  ]
+                },
+                "dataFlows": [
+                  {
+                    "streams": [ "Custom-ADCS_Certificate_Export" ],
+                    "destinations": [ "ADCSWorkspace" ],
+                    "transformKql": "source",
+                    "outputStream": "[format('Custom-{0}', parameters('tableName'))]"
+                  }
+                ]
+              }
+            }
+          ],
+          "outputs": {
+            "dcrImmutableId": {
+              "type": "string",
+              "value": "[reference(resourceId('Microsoft.Insights/dataCollectionRules', parameters('dcrName')), '2024-03-11').immutableId]"
+            },
+            "ingestionEndpoint": {
+              "type": "string",
+              "value": "[if(empty(parameters('dceResourceId')), reference(resourceId('Microsoft.Insights/dataCollectionRules', parameters('dcrName')), '2024-03-11').endpoints.logsIngestion, reference(parameters('dceResourceId'), '2024-03-11').logsIngestion.endpoint)]"
+            }
+          }
+        }
+      }
+    }
+  ],
+  "outputs": {
+    "workspaceId": {
+      "type": "string",
+      "value": "[parameters('workspaceResourceId')]"
+    },
+    "tableName": {
+      "type": "string",
+      "value": "[parameters('tableName')]"
+    },
+    "tableResourceId": {
+      "type": "string",
+      "value": "[format('{0}/tables/{1}', parameters('workspaceResourceId'), parameters('tableName'))]"
+    },
+    "dcrResourceId": {
+      "type": "string",
+      "value": "[resourceId('Microsoft.Insights/dataCollectionRules', parameters('dcrName'))]"
+    },
+    "dcrLocation": {
+      "type": "string",
+      "value": "[reference(parameters('workspaceResourceId'), '2025-02-01', 'full').location]"
+    },
+    "dcrImmutableId": {
+      "type": "string",
+      "value": "[reference(resourceId('Microsoft.Resources/deployments', variables('dcrDeploymentName')), '2025-04-01').outputs.dcrImmutableId.value]"
+    },
+    "ingestionEndpoint": {
+      "type": "string",
+      "value": "[reference(resourceId('Microsoft.Resources/deployments', variables('dcrDeploymentName')), '2025-04-01').outputs.ingestionEndpoint.value]"
+    },
+    "inputStream": {
+      "type": "string",
+      "value": "Custom-ADCS_Certificate_Export"
+    },
+    "outputStream": {
+      "type": "string",
+      "value": "[format('Custom-{0}', parameters('tableName'))]"
+    }
+  }
+}
